@@ -57,6 +57,7 @@ input[type=text]{flex:1;min-width:140px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:0;list-style:none}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--paper2);border:1px solid var(--line);
   border-radius:999px;padding:4px 6px 4px 14px;font-weight:700}
+.chip select{min-height:36px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:13px;padding:2px 4px}
 .chip button{width:36px;height:36px;border:none;border-radius:999px;background:transparent;color:var(--accent);font-size:17px}
 .chip button:hover{background:rgba(179,64,42,.12)}
 .empty{border:1.5px dashed var(--line);border-radius:var(--r-m);padding:18px;text-align:center;color:var(--muted);margin-top:14px}
@@ -134,7 +135,7 @@ footer a{color:var(--primary)}
     <div class="stack">
       <section class="panel" aria-labelledby="h-members">
         <h2 id="h-members">一、顔ぶれ</h2>
-        <p class="hint">精算する人を登録します（最大12人）。名前はこの端末の中だけに保存されます。</p>
+        <p class="hint">精算する人を登録します（最大12人）。名前の横の倍率で傾斜割り勘（先輩は×2、子どもは×0.5など）ができます。名前はこの端末の中だけに保存されます。</p>
         <form class="row" id="memberForm">
           <input type="text" id="memberName" maxlength="12" placeholder="名前（例：あおい）" aria-label="追加する人の名前" autocomplete="off">
           <button class="btn" type="submit">加える</button>
@@ -147,7 +148,7 @@ footer a{color:var(--primary)}
 
       <section class="panel" aria-labelledby="h-exp">
         <h2 id="h-exp">二、立て替え</h2>
-        <p class="hint">払った人と、割り勘する相手を選んで記録します。端数の1円は参加者の先頭から順に負担します。</p>
+        <p class="hint">払った人と、割り勘する相手を選んで記録します。負担は顔ぶれの倍率で傾斜し、端数は合計がぴったり合うよう配ります。</p>
         <form id="expForm" class="form-grid">
           <label class="f wide">内容
             <input type="text" id="expTitle" maxlength="30" placeholder="例：宿代、夕ごはん、レンタカー" autocomplete="off">
@@ -176,9 +177,10 @@ footer a{color:var(--primary)}
         <div id="transfers" aria-live="polite"></div>
         <div class="row" style="margin-top:16px">
           <button class="btn ghost" id="copyBtn" type="button">精算文をコピー</button>
+          <button class="btn ghost" id="shareBtn" type="button">帳面のリンクをコピー</button>
           <button class="btn accent" id="settleBtn" type="button">精算済みにする</button>
         </div>
-        <p class="note">「精算済み」にすると記録として残り、立て替えは白紙に戻ります（顔ぶれは残ります）。</p>
+        <p class="note">「帳面のリンク」を渡すと、開いた人の画面に同じ顔ぶれと立て替えが写ります（サーバーには送られません）。「精算済み」にすると記録として残り、立て替えは白紙に戻ります（顔ぶれは残ります）。</p>
       </section>
 
       <section class="panel" aria-labelledby="h-bal">
@@ -202,16 +204,26 @@ footer a{color:var(--primary)}
 <script>
 "use strict";
 //CORE-START
-function splitShares(amount, n){
-  const base = Math.floor(amount / n), rem = amount - base * n;
-  return Array.from({length:n}, (_,i)=> base + (i < rem ? 1 : 0));
+const WEIGHTS = [0.5, 1, 1.5, 2, 3];
+function cleanWeight(w){ return WEIGHTS.includes(Number(w)) ? Number(w) : 1; }
+function splitShares(amount, weights){
+  // weights: number[]。最大剰余法で合計を amount にぴったり合わせる
+  const ws = weights.map(cleanWeight);
+  const totalW = ws.reduce((a,b)=>a+b,0) || 1;
+  const exact = ws.map(w=>amount*w/totalW);
+  const shares = exact.map(v=>Math.floor(v));
+  let rem = amount - shares.reduce((a,b)=>a+b,0);
+  const order = exact.map((v,i)=>[v-Math.floor(v),i]).sort((a,b)=>b[0]-a[0]||a[1]-b[1]);
+  for(let k=0;k<order.length && rem>0;k++,rem--) shares[order[k][1]]++;
+  return shares;
 }
 function computeBalances(members, expenses){
   const bal = new Map(members.map(m=>[m.id, 0]));
   for(const e of expenses){
     if(!bal.has(e.payerId) || !e.parts.length) continue;
     bal.set(e.payerId, bal.get(e.payerId) + e.amount);
-    const shares = splitShares(e.amount, e.parts.length);
+    const wOf = id => cleanWeight((members.find(m=>m.id===id)||{}).weight);
+    const shares = splitShares(e.amount, e.parts.map(wOf));
     e.parts.forEach((id,i)=>{ if(bal.has(id)) bal.set(id, bal.get(id) - shares[i]); });
   }
   return bal;
@@ -239,6 +251,39 @@ function rankFor(count){
   for(const [n,name] of RANKS) if(count >= n) r = name;
   return r;
 }
+function encodeLedger(members, expenses){
+  const idx = new Map(members.map((m,i)=>[m.id,i]));
+  const data = {v:1,
+    m:members.map(m=>[m.name, cleanWeight(m.weight)]),
+    e:expenses.filter(e=>idx.has(e.payerId)).map(e=>[e.title,e.amount,idx.get(e.payerId),e.parts.filter(id=>idx.has(id)).map(id=>idx.get(id))])};
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  let bin=""; bytes.forEach(b=>bin+=String.fromCharCode(b));
+  return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function decodeLedger(code){
+  if(typeof code!=="string" || !code || code.length>20000) return null;
+  try{
+    const b64 = code.replace(/-/g,"+").replace(/_/g,"/");
+    const bin = atob(b64 + "=".repeat((4-b64.length%4)%4));
+    const bytes = Uint8Array.from(bin, c=>c.charCodeAt(0));
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if(!data || data.v!==1 || !Array.isArray(data.m) || !Array.isArray(data.e)) return null;
+    const members = data.m.slice(0,12).filter(x=>Array.isArray(x)&&typeof x[0]==="string"&&x[0].trim())
+      .map((x,i)=>({id:"s"+i, name:x[0].trim().slice(0,12), weight:cleanWeight(x[1])}));
+    if(!members.length) return null;
+    const expenses = [];
+    for(const x of data.e.slice(0,200)){
+      if(!Array.isArray(x)) continue;
+      const amount = Math.floor(Number(x[1]));
+      const payer = members[x[2]];
+      const parts = Array.isArray(x[3]) ? [...new Set(x[3].filter(i=>members[i]).map(i=>members[i].id))] : [];
+      if(!payer || !parts.length || !(amount>=1 && amount<=10000000)) continue;
+      expenses.push({id:"e"+expenses.length, title:(typeof x[0]==="string"&&x[0].trim()?x[0].trim():"立て替え").slice(0,30),
+        amount, payerId:payer.id, parts});
+    }
+    return {members, expenses};
+  }catch(e){ return null; }
+}
 //CORE-END
 
 const KEY = "seisan-cho-v1";
@@ -253,7 +298,7 @@ function sanitize(raw){
   if(Array.isArray(raw.members)){
     for(const m of raw.members.slice(0,12)){
       if(m && typeof m.id === "string" && typeof m.name === "string" && m.name.trim())
-        st.members.push({id:m.id, name:m.name.trim().slice(0,12)});
+        st.members.push({id:m.id, name:m.name.trim().slice(0,12), weight:cleanWeight(m.weight)});
     }
   }
   const ids = new Set(st.members.map(m=>m.id));
@@ -279,6 +324,15 @@ function sanitize(raw){
 let state = sanitize(null);
 try{ state = sanitize(JSON.parse(localStorage.getItem(KEY) || "null")); }catch(e){ state = sanitize(null); }
 
+let importedFromLink = false;
+if(location.hash.startsWith("#d=")){
+  const shared = decodeLedger(location.hash.slice(3));
+  if(shared && (!state.expenses.length || confirm("リンクの帳面を開きますか？ いまの立て替えは置き換わります（精算の記録は残ります）。"))){
+    state.members = shared.members; state.expenses = shared.expenses; importedFromLink = true;
+    try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
+  }
+  history.replaceState(null, "", location.pathname + location.search);
+}
 let toastTimer = 0;
 function toast(msg){
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -295,7 +349,7 @@ function render(){
   $("titleRank").textContent = rankFor(state.history.length);
   // members
   $("memberChips").innerHTML = state.members.map(m =>
-    `<li class="chip">${esc(m.name)}<button type="button" data-remove="${m.id}" aria-label="${esc(m.name)}を外す">×</button></li>`).join("");
+    `<li class="chip">${esc(m.name)}<select data-weight="${m.id}" aria-label="${esc(m.name)}の負担倍率">${WEIGHTS.map(w=>`<option value="${w}" ${cleanWeight(m.weight)===w?"selected":""}>×${w}</option>`).join("")}</select><button type="button" data-remove="${m.id}" aria-label="${esc(m.name)}を外す">×</button></li>`).join("");
   $("memberEmpty").style.display = state.members.length ? "none" : "";
   // payer select (keep selection)
   const prevPayer = $("expPayer").value;
@@ -310,7 +364,7 @@ function render(){
   // expenses
   $("expList").innerHTML = state.expenses.map(e =>
     `<li class="exp"><div><div class="t">${esc(e.title)}</div>
-     <div class="meta">${esc(nameOf(e.payerId))}が払い、${e.parts.map(nameOf).map(esc).join("・")}で割り勘</div></div>
+     <div class="meta">${esc(nameOf(e.payerId))}が払い、${e.parts.map(id=>{const m=state.members.find(x=>x.id===id);const w=m?cleanWeight(m.weight):1;return esc(nameOf(id))+(w!==1?"×"+w:"");}).join("・")}で割り勘</div></div>
      <span class="amt">${yen(e.amount)}</span>
      <button type="button" data-del="${e.id}" aria-label="${esc(e.title)}を消す">×</button></li>`).join("");
   $("expEmpty").style.display = state.expenses.length ? "none" : "";
@@ -332,6 +386,7 @@ function render(){
     $("settleHint").textContent = `送金は${transfers.length}回で済みます（全員で渡し合うと最大${Math.max(0,state.members.length*(state.members.length-1))}回）。`;
   }
   $("copyBtn").disabled = !state.expenses.length;
+  $("shareBtn").disabled = !state.members.length;
   $("settleBtn").disabled = !state.expenses.length;
   // balances
   const maxAbs = Math.max(1, ...[...bal.values()].map(v=>Math.abs(v)));
@@ -359,7 +414,7 @@ $("memberForm").addEventListener("submit", ev=>{
   if(!name){ toast("名前を入れてください"); return; }
   if(state.members.length >= 12){ toast("顔ぶれは12人までです"); return; }
   if(state.members.some(m=>m.name===name)){ toast("同じ名前がいます。区別できる名前にしてください"); return; }
-  state.members.push({id:uid(), name});
+  state.members.push({id:uid(), name, weight:1});
   $("memberName").value = "";
   persist(); render(); $("memberName").focus();
 });
@@ -371,6 +426,12 @@ $("memberChips").addEventListener("click", ev=>{
   }
   state.members = state.members.filter(m=>m.id!==id);
   persist(); render();
+});
+$("memberChips").addEventListener("change", ev=>{
+  const id = ev.target.dataset && ev.target.dataset.weight;
+  if(!id) return;
+  const m = state.members.find(x=>x.id===id);
+  if(m){ m.weight = cleanWeight(ev.target.value); persist(); render(); toast(`${m.name}の負担を×${m.weight}にしました`); }
 });
 $("expForm").addEventListener("submit", ev=>{
   ev.preventDefault();
@@ -393,7 +454,7 @@ $("expList").addEventListener("click", ev=>{
 });
 $("sampleBtn").addEventListener("click", ()=>{
   const a=uid(), b=uid(), c=uid(), d=uid();
-  state.members = [{id:a,name:"あおい"},{id:b,name:"はる"},{id:c,name:"そら"},{id:d,name:"ゆき"}];
+  state.members = [{id:a,name:"あおい",weight:2},{id:b,name:"はる",weight:1},{id:c,name:"そら",weight:1},{id:d,name:"ゆき",weight:0.5}];
   state.expenses = [
     {id:uid(), title:"宿代", amount:32000, payerId:a, parts:[a,b,c,d]},
     {id:uid(), title:"夕ごはん", amount:9600, payerId:b, parts:[a,b,c,d]},
@@ -423,6 +484,11 @@ $("copyBtn").addEventListener("click", async ()=>{
     ta.remove();
   }
 });
+$("shareBtn").addEventListener("click", async ()=>{
+  const url = location.origin + location.pathname + "#d=" + encodeLedger(state.members, state.expenses);
+  try{ await navigator.clipboard.writeText(url); toast("帳面のリンクをコピーしました"); }
+  catch(e){ prompt("このリンクをコピーしてください", url); }
+});
 $("settleBtn").addEventListener("click", ()=>{
   if(!state.expenses.length) return;
   const total = state.expenses.reduce((s,e)=>s+e.amount,0);
@@ -434,6 +500,7 @@ $("settleBtn").addEventListener("click", ()=>{
   if(ok) toast(`精算済みにしました。位は「${rankFor(state.history.length)}」です`);
 });
 render();
+if(importedFromLink) toast("リンクの帳面を開きました");
 </script>
 </body>
 </html>
