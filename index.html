@@ -57,8 +57,8 @@ input[type=text]{flex:1;min-width:140px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:0;list-style:none}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--paper2);border:1px solid var(--line);
   border-radius:999px;padding:4px 6px 4px 14px;font-weight:700}
-.chip select{min-height:36px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:13px;padding:2px 4px}
-.chip button{width:36px;height:36px;border:none;border-radius:999px;background:transparent;color:var(--accent);font-size:17px}
+.chip select{min-height:44px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:13px;padding:2px 4px}
+.chip button{width:44px;height:44px;border:none;border-radius:999px;background:transparent;color:var(--accent);font-size:17px}
 .chip button:hover{background:rgba(179,64,42,.12)}
 .empty{border:1.5px dashed var(--line);border-radius:var(--r-m);padding:18px;text-align:center;color:var(--muted);margin-top:14px}
 label.f{display:grid;gap:4px;font-size:14px;font-weight:700}
@@ -105,7 +105,8 @@ label.f{display:grid;gap:4px;font-size:14px;font-weight:700}
 .done{text-align:center;padding:22px 10px}
 .done .big{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:30px;letter-spacing:.2em;color:var(--primary)}
 .bal{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px}
-.bal li{display:grid;grid-template-columns:88px 1fr 104px;gap:10px;align-items:center}
+.bal li{display:grid;grid-template-columns:118px 1fr 96px;gap:10px;align-items:center}
+.bal .sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums;line-height:1.45}
 .bal .nm{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bal .bar{height:14px;background:var(--paper2);border-radius:999px;position:relative;overflow:hidden}
 .bal .fill{position:absolute;top:0;bottom:0;border-radius:999px}
@@ -121,7 +122,7 @@ label.f{display:grid;gap:4px;font-size:14px;font-weight:700}
   padding:12px 20px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;z-index:20;max-width:92vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 footer{padding:0 20px 36px;color:var(--muted);font-size:14px;text-align:center}
-footer a{color:var(--primary)}
+footer a{color:var(--primary);display:inline-flex;align-items:center;min-height:44px;padding:0 6px}
 @media (max-width:860px){
   .grid{grid-template-columns:1fr}
   .board{position:static;order:-1}
@@ -162,7 +163,7 @@ footer a{color:var(--primary)}
 
       <section class="panel" aria-labelledby="h-exp">
         <h2 id="h-exp">二、立て替え</h2>
-        <p class="hint">払った人と、割り勘する相手を選んで記録します。負担は顔ぶれの倍率で傾斜し、端数は合計がぴったり合うよう配ります。</p>
+        <p class="hint">払った人と、割り勘する相手を選んで記録します。負担は顔ぶれの倍率で傾斜し、端数は合計がぴったり合うよう配ります。各人の負担額は記録の下にそのまま出るので、その場で検算できます。</p>
         <form id="expForm" class="form-grid">
           <label class="f wide">内容
             <input type="text" id="expTitle" maxlength="30" placeholder="例：宿代、夕ごはん、レンタカー" autocomplete="off">
@@ -195,11 +196,12 @@ footer a{color:var(--primary)}
         <label class="remain-toggle" id="remainToggleWrap" hidden><input type="checkbox" id="remainOnly">残りの送金だけ表示</label>
         <div id="transfers" aria-live="polite"></div>
         <div class="row" style="margin-top:16px">
+          <button class="btn ghost" id="undoBtn" type="button" disabled>ひとつ戻す</button>
           <button class="btn ghost" id="copyBtn" type="button">精算文をコピー</button>
           <button class="btn ghost" id="shareBtn" type="button">帳面のリンクをコピー</button>
           <button class="btn accent" id="settleBtn" type="button">精算済みにする</button>
         </div>
-        <p class="note">「帳面のリンク」を渡すと、開いた人の画面に同じ顔ぶれと立て替えが写ります（サーバーには送られません）。渡し済みの印もリンクに写ります。「精算済み」にすると記録として残り、立て替えは白紙に戻ります（顔ぶれは残ります）。未払いの送金が残っているときは、締める前に確認します。</p>
+        <p class="note">「帳面のリンク」を渡すと、開いた人の画面に同じ顔ぶれと立て替えが写ります（サーバーには送られません）。渡し済みの印もリンクに写ります。「精算済み」にすると記録として残り、立て替えは白紙に戻ります（顔ぶれは残ります）。未払いの送金が残っているときは、締める前に確認します。消去や精算済みの押し間違いは「ひとつ戻す」（Ctrl+Z）で直前の状態に戻せます。</p>
       </section>
 
       <section class="panel" aria-labelledby="h-bal">
@@ -246,6 +248,20 @@ function computeBalances(members, expenses){
     e.parts.forEach((id,i)=>{ if(bal.has(id)) bal.set(id, bal.get(id) - shares[i]); });
   }
   return bal;
+}
+function expenseShares(members, e){
+  const wOf = id => cleanWeight((members.find(m=>m.id===id)||{}).weight);
+  return splitShares(e.amount, e.parts.map(wOf));
+}
+function personTotals(members, expenses){
+  const totals = new Map(members.map(m=>[m.id, {paid:0, share:0}]));
+  for(const e of expenses){
+    if(!totals.has(e.payerId) || !e.parts.length) continue;
+    totals.get(e.payerId).paid += e.amount;
+    const shares = expenseShares(members, e);
+    e.parts.forEach((id,i)=>{ if(totals.has(id)) totals.get(id).share += shares[i]; });
+  }
+  return totals;
 }
 function settleTransfers(balances){
   const debtors = [], creditors = [];
@@ -394,6 +410,18 @@ function persist(){
   try{ localStorage.setItem(KEY, JSON.stringify(state)); return true; }
   catch(e){ toast("保存できませんでした（容量不足かもしれません）"); return false; }
 }
+let undoStack = [];
+function pushUndo(label){
+  undoStack.push({label, snapshot: JSON.parse(JSON.stringify(state))});
+  if(undoStack.length > 20) undoStack.shift();
+}
+function doUndo(){
+  const last = undoStack.pop();
+  if(!last){ toast("戻せる操作はありません"); return; }
+  state = sanitize(last.snapshot);
+  const ok = persist(); render();
+  if(ok) toast(`「${last.label}」を戻しました`);
+}
 const nameOf = id => (state.members.find(m=>m.id===id) || {}).name || "？";
 const esc = s => s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
@@ -416,7 +444,7 @@ function render(){
   // expenses
   $("expList").innerHTML = state.expenses.map(e =>
     `<li class="exp"><div><div class="t">${esc(e.title)}</div>
-     <div class="meta">${esc(nameOf(e.payerId))}が払い、${e.parts.map(id=>{const m=state.members.find(x=>x.id===id);const w=m?cleanWeight(m.weight):1;return esc(nameOf(id))+(w!==1?"×"+w:"");}).join("・")}で割り勘</div></div>
+     <div class="meta">${esc(nameOf(e.payerId))}が払い、${e.parts.map((id,i)=>{const m=state.members.find(x=>x.id===id);const w=m?cleanWeight(m.weight):1;return esc(nameOf(id))+(w!==1?"×"+w:"")+" "+yen(expenseShares(state.members,e)[i]);}).join("・")}で割り勘</div></div>
      <span class="amt">${yen(e.amount)}</span>
      <button type="button" data-del="${e.id}" aria-label="${esc(e.title)}を消す">×</button></li>`).join("");
   $("expEmpty").style.display = state.expenses.length ? "none" : "";
@@ -462,14 +490,18 @@ function render(){
   $("copyBtn").disabled = !state.expenses.length;
   $("shareBtn").disabled = !state.members.length;
   $("settleBtn").disabled = !state.expenses.length;
+  $("undoBtn").disabled = !undoStack.length;
+  $("undoBtn").textContent = undoStack.length ? `「${undoStack[undoStack.length-1].label}」を戻す` : "ひとつ戻す";
   // balances
+  const totals = personTotals(state.members, state.expenses);
   const maxAbs = Math.max(1, ...[...bal.values()].map(v=>Math.abs(v)));
   $("balList").innerHTML = state.members.map(m=>{
     const v = bal.get(m.id) || 0;
     const w = Math.abs(v) / maxAbs * 50;
     const cls = v > 0 ? "plus" : v < 0 ? "minus" : "";
     const label = v > 0 ? "+" + yen(v) : v < 0 ? "−" + yen(-v) : "±0円";
-    return `<li><span class="nm">${esc(m.name)}</span>
+    const tt = totals.get(m.id) || {paid:0, share:0};
+    return `<li><span class="nm">${esc(m.name)}<span class="sub">払った ${yen(tt.paid)}<br>負担分 ${yen(tt.share)}</span></span>
       <span class="bar">${v!==0?`<span class="fill ${cls}" style="width:${w}%"></span>`:""}</span>
       <span class="v ${cls}">${label}</span></li>`;
   }).join("");
@@ -498,6 +530,7 @@ $("memberChips").addEventListener("click", ev=>{
   if(state.expenses.some(e=>e.payerId===id || e.parts.includes(id))){
     toast("立て替えに名前がある人は外せません。先にその記録を消してください"); return;
   }
+  pushUndo(`${nameOf(id)}を外す`);
   state.members = state.members.filter(m=>m.id!==id);
   persist(); render();
 });
@@ -523,10 +556,13 @@ $("expForm").addEventListener("submit", ev=>{
 $("expList").addEventListener("click", ev=>{
   const id = ev.target.dataset && ev.target.dataset.del;
   if(!id) return;
+  const gone = state.expenses.find(e=>e.id===id);
+  pushUndo(gone ? `「${gone.title}」の消去` : "立て替えの消去");
   state.expenses = state.expenses.filter(e=>e.id!==id);
   persist(); render();
 });
 $("sampleBtn").addEventListener("click", ()=>{
+  if(state.members.length || state.expenses.length) pushUndo("見本への置き換え");
   const a=uid(), b=uid(), c=uid(), d=uid();
   state.members = [{id:a,name:"あおい",weight:2},{id:b,name:"はる",weight:1},{id:c,name:"そら",weight:1},{id:d,name:"ゆき",weight:0.5}];
   state.expenses = [
@@ -590,6 +626,7 @@ $("settleBtn").addEventListener("click", ()=>{
   const summary = paidSummary(transfers, state.paid);
   if(transfers.length && !summary.allDone &&
      !confirm(`まだ渡し終わっていない送金が${summary.remain}回（${yen(summary.remainAmt)}）あります。このまま精算済みにして帳面を締めますか？`)) return;
+  pushUndo("精算済み");
   const total = state.expenses.reduce((s,e)=>s+e.amount,0);
   const d = new Date();
   const date = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
@@ -597,6 +634,14 @@ $("settleBtn").addEventListener("click", ()=>{
   state.expenses = []; state.paid = [];
   const ok = persist(); render();
   if(ok) toast(`精算済みにしました。位は「${rankFor(state.history.length)}」です`);
+});
+$("undoBtn").addEventListener("click", doUndo);
+document.addEventListener("keydown", ev=>{
+  if((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && (ev.key === "z" || ev.key === "Z")){
+    const t = ev.target;
+    if(t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+    ev.preventDefault(); doUndo();
+  }
 });
 render();
 if(importedFromLink) toast("リンクの帳面を開きました");
